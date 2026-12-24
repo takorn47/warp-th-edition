@@ -831,10 +831,12 @@ impl SelectionModel {
         direction: TextDirection,
         ctx: &impl ModelAsRef,
     ) -> NavigationResult {
+        let content = self.content.as_ref(ctx);
         NavigationResult::for_offset(match direction {
-            // TODO: navigate by grapheme clusters, not `char`s
-            TextDirection::Backwards => start.saturating_sub(&1.into()).max(1.into()),
-            TextDirection::Forwards => (start + 1).min(self.content.as_ref(ctx).max_charoffset()),
+            TextDirection::Backwards => content.previous_grapheme_offset(start).max(1.into()),
+            TextDirection::Forwards => content
+                .next_grapheme_offset(start)
+                .min(content.max_charoffset()),
         })
     }
 

@@ -39,6 +39,7 @@ use vim::{
 use warp_errors::report_error;
 use warpui::accessibility::{AccessibilityContent, WarpA11yRole};
 use warpui::text::TextBuffer;
+use warpui::text::graphemes::next_grapheme_len;
 use warpui::text::point::Point;
 use warpui::text::word_boundaries::WordBoundariesPolicy;
 use warpui::text_layout::TextStyle;
@@ -2309,7 +2310,8 @@ impl EditorModel {
                 == selection.end().to_point(buffer).unwrap()
             {
                 let head = selection.head().to_char_offset(buffer).unwrap();
-                if let Ok(point) = (head + 1).to_point(buffer) {
+                let len = buffer.chars_at(head).map_or(1, next_grapheme_len).max(1);
+                if let Ok(point) = (head + len).to_point(buffer) {
                     let cursor = buffer.anchor_before(point).unwrap();
                     selection.set_head(buffer, cursor);
                 }

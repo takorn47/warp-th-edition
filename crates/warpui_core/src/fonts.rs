@@ -129,6 +129,14 @@ pub use metrics::Metrics;
 #[cfg(not(target_family = "wasm"))]
 use {futures_util::FutureExt, futures_util::future::BoxFuture};
 
+/// Family which lays out Thai text when the requested font has no Thai glyphs.
+pub const THAI_FALLBACK_FONT_FAMILY: &str = "Noto Sans Thai";
+
+/// Returns whether `c` is an assigned character of the Thai Unicode block.
+pub fn is_thai(c: char) -> bool {
+    matches!(c, '\u{0E01}'..='\u{0E3A}' | '\u{0E3F}'..='\u{0E5B}')
+}
+
 pub type GlyphId = u32;
 
 #[derive(Copy, Clone, Debug, Eq, PartialEq, Hash)]

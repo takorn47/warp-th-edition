@@ -1456,6 +1456,42 @@ fn test_delete_basic() {
 }
 
 #[test]
+fn test_thai_cursor_movement_and_deletion() {
+    App::test((), |mut app| async move {
+        initialize_app(&mut app);
+
+        app.add_window(WindowStyle::NotStealFocus, |ctx| {
+            let mut editor = EditorView::new_with_base_text("aน้ำb", Default::default(), ctx);
+            let cursor = |column| DisplayPoint::new(0, column)..DisplayPoint::new(0, column);
+            editor.select_ranges(vec![cursor(0)], ctx).unwrap();
+
+            for column in [1, 4, 5] {
+                editor.move_right(/* stop_at_line_end */ false, ctx);
+                assert_eq!(editor.selected_ranges(ctx), vec![cursor(column)]);
+            }
+            for column in [4, 1, 0] {
+                editor.move_left(/* stop_at_line_start */ false, ctx);
+                assert_eq!(editor.selected_ranges(ctx), vec![cursor(column)]);
+            }
+
+            editor.move_right(/* stop_at_line_end */ false, ctx);
+            editor.select_right(ctx);
+            assert_eq!(editor.selected_text(ctx), "น้ำ");
+
+            editor.select_ranges(vec![cursor(4)], ctx).unwrap();
+            editor.backspace(ctx);
+            assert_eq!(editor.buffer_text(ctx), "aน้b");
+
+            editor.select_ranges(vec![cursor(1)], ctx).unwrap();
+            editor.delete(ctx);
+            assert_eq!(editor.buffer_text(ctx), "ab");
+
+            editor
+        });
+    });
+}
+
+#[test]
 fn test_indent_empty_buffer() {
     App::test((), |mut app| async move {
         initialize_app(&mut app);

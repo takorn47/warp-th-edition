@@ -1012,3 +1012,42 @@ fn test_end_semantic_selection() {
         });
     });
 }
+
+#[test]
+fn test_character_navigation_keeps_thai_clusters_whole() {
+    App::test((), |mut app| async move {
+        app.add_model(|ctx| {
+            let buffer = ctx.add_model(|_| Buffer::new(Box::new(|_, _| IndentBehavior::Ignore)));
+            let selection = ctx.add_model(|_| BufferSelectionModel::new(buffer.clone()));
+
+            buffer.update(ctx, |buffer, ctx| {
+                buffer.update_content(
+                    BufferEditAction::Insert {
+                        text: "aน้ำb",
+                        style: Default::default(),
+                        override_text_style: None,
+                    },
+                    EditOrigin::UserTyped,
+                    selection.clone(),
+                    ctx,
+                );
+
+                assert_eq!(buffer.next_grapheme_offset(1.into()), 2.into());
+                assert_eq!(buffer.next_grapheme_offset(2.into()), 5.into());
+                assert_eq!(buffer.next_grapheme_offset(5.into()), 6.into());
+
+                for expected in [5, 2, 1] {
+                    buffer.update_selection(
+                        selection.clone(),
+                        BufferSelectAction::MoveLeft,
+                        AutoScrollBehavior::Selection,
+                        ctx,
+                    );
+                    let cursor = selection.as_ref(ctx).selection_to_first_offset_range().end;
+                    assert_eq!(cursor, expected.into());
+                }
+            });
+            Buffer::new(Box::new(|_, _| IndentBehavior::Ignore))
+        });
+    });
+}

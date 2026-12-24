@@ -347,6 +347,24 @@ fn load_default_ui_font_family(ctx: &mut AppContext) -> anyhow::Result<FamilyId>
     })
 }
 
+#[cfg(not(target_os = "macos"))]
+/// Loads the font used for Thai text when the selected font has no Thai glyphs.
+fn load_thai_font_family(ctx: &mut AppContext) -> anyhow::Result<FamilyId> {
+    warpui::fonts::Cache::handle(ctx).update(ctx, |font_cache, _| {
+        font_cache.load_family_from_bytes(
+            warpui::fonts::THAI_FALLBACK_FONT_FAMILY,
+            vec![
+                ASSETS
+                    .get("bundled/fonts/noto-sans-thai/NotoSansThai-Regular.ttf")?
+                    .to_vec(),
+                ASSETS
+                    .get("bundled/fonts/noto-sans-thai/NotoSansThai-Bold.ttf")?
+                    .to_vec(),
+            ],
+        )
+    })
+}
+
 fn load_password_font_family(ctx: &mut AppContext) -> anyhow::Result<FamilyId> {
     warpui::fonts::Cache::handle(ctx).update(ctx, |font_cache, _| {
         font_cache.load_family_from_bytes(
@@ -415,6 +433,11 @@ fn build_appearance(ctx: &mut AppContext) -> Appearance {
 
     let password_font_family =
         load_password_font_family(ctx).expect("unable to load password font family");
+
+    #[cfg(not(target_os = "macos"))]
+    if let Err(err) = load_thai_font_family(ctx) {
+        log::error!("Failed to load the bundled Thai font: {err:?}");
+    }
 
     let monospace_font_size = *FontSettings::as_ref(ctx).monospace_font_size.value();
 

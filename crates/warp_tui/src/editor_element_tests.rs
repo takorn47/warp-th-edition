@@ -288,6 +288,28 @@ fn plain_rows_paint_with_wrapping() {
 }
 
 #[test]
+fn thai_text_keeps_marks_and_wraps_between_clusters() {
+    App::test((), |mut app| async move {
+        app.update(|ctx| {
+            ctx.add_singleton_model(|_| Appearance::mock());
+            for (text, width, expected) in [
+                ("พี่น้ำกำ|", 10, vec!["พี่น้ำกำ|"]),
+                ("ผู้ใหญ่ญี่ปุ่น", 4, vec!["ผู้ใหญ่", "ญี่ปุ่น"]),
+                ("กน้ำ", 2, vec!["ก", "น้ำ"]),
+            ] {
+                let model = model(ctx, text);
+                let element = TuiEditorElement::new(&model, ctx);
+                assert_eq!(render_lines(ctx, element, width, 10), expected);
+            }
+
+            let model = model(ctx, "น้ำ|");
+            let buffer = render_buffer(ctx, TuiEditorElement::new(&model, ctx), 10, 1);
+            assert_eq!(buffer[(2, 0)].symbol(), "|");
+        });
+    });
+}
+
+#[test]
 fn gutter_numbers_first_rows_and_blanks_continuations() {
     App::test((), |mut app| async move {
         app.update(|ctx| {
