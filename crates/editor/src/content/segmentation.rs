@@ -3,8 +3,10 @@
 //! [`TextBuffer`] API.
 
 use anyhow::anyhow;
+use num_traits::SaturatingSub as _;
 use string_offset::CharOffset;
 use warpui_core::text::TextBuffer;
+use warpui_core::text::graphemes::{next_grapheme_len, previous_grapheme_len};
 use warpui_core::text::point::Point;
 use warpui_core::text::word_boundaries::WordBoundariesPolicy;
 
@@ -32,6 +34,19 @@ impl Buffer {
             .and_then(|word_ends| word_ends.with_policy(policy).next())
             .map(|point| point.to_buffer_char_offset(self))
             .unwrap_or(offset)
+    }
+
+    /// Get the offset one user-perceived character before `offset`.
+    pub fn previous_grapheme_offset(&self, offset: CharOffset) -> CharOffset {
+        let chars = (1..=offset.as_usize())
+            .map_while(|distance| self.char_at(offset - distance).filter(|c| *c != '\n'));
+        offset.saturating_sub(&previous_grapheme_len(chars).max(1).into())
+    }
+
+    /// Get the offset one user-perceived character after `offset`.
+    pub fn next_grapheme_offset(&self, offset: CharOffset) -> CharOffset {
+        let chars = (0..).map_while(|distance| self.char_at(offset + distance));
+        offset + next_grapheme_len(chars).max(1)
     }
 }
 

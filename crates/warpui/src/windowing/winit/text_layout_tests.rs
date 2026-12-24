@@ -853,3 +853,76 @@ fn test_softwrap_caret_positions_multi_paragraph() -> Result<()> {
 
     Ok(())
 }
+
+fn bundled_font_bytes(path: &str) -> Vec<u8> {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../app/assets/bundled/fonts")
+        .join(path);
+    std::fs::read(path).expect("should be able to read the bundled font")
+}
+
+/// The bundled password font maps every character to a circle, so it must never be picked for Thai.
+#[test]
+fn test_thai_text_uses_the_bundled_thai_font() -> Result<()> {
+    let (mut font_db, roboto) = init_fonts();
+    font_db.load_from_bytes("PasswordCircle", vec![bundled_font_bytes("password.ttf")])?;
+    let thai = font_db.load_from_bytes(
+        crate::fonts::THAI_FALLBACK_FONT_FAMILY,
+        vec![
+            bundled_font_bytes("noto-sans-thai/NotoSansThai-Regular.ttf"),
+            bundled_font_bytes("noto-sans-thai/NotoSansThai-Bold.ttf"),
+        ],
+    )?;
+
+    for weight in [crate::fonts::Weight::Normal, crate::fonts::Weight::Bold] {
+        let properties = Properties::default().weight(weight);
+        let thai_font = font_db.select_font(thai, properties);
+
+        for (word, bases) in [
+            ("พี่", 1),
+            ("น้ำ", 2),
+            ("กำ", 2),
+            ("ผู้ใหญ่", 4),
+            ("ปั๊ม", 2),
+            ("ญี่ปุ่น", 3),
+            ("ฐานที่ตั้ง", 6),
+        ] {
+            let text = format!("ab {word} c");
+            let line = font_db.text_layout_system().layout_line(
+                &text,
+                LineStyle {
+                    font_size: FONT_SIZE,
+                    line_height_ratio: DEFAULT_UI_LINE_HEIGHT_RATIO,
+                    baseline_ratio: DEFAULT_TOP_BOTTOM_RATIO,
+                    fixed_width_tab_size: None,
+                },
+                &[(
+                    0..text.chars().count(),
+                    StyleAndFont::new(roboto, properties, TextStyle::new()),
+                )],
+                f32::MAX,
+                crate::text_layout::ClipConfig::default(),
+            );
+
+            assert!(line.chars_with_missing_glyphs.is_empty(), "{word}");
+            let glyphs = line
+                .runs
+                .iter()
+                .filter(|run| run.font_id == thai_font)
+                .flat_map(|run| &run.glyphs)
+                .collect_vec();
+            assert!(
+                glyphs.len() >= word.chars().count(),
+                "{word} should be drawn entirely with the Thai font: {:?}",
+                line.runs
+            );
+            assert_eq!(
+                glyphs.iter().filter(|glyph| glyph.width > 0.).count(),
+                bases,
+                "vowels above and below and tone marks of {word} must not advance the pen"
+            );
+        }
+    }
+
+    Ok(())
+}

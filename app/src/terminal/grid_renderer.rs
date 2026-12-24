@@ -1,6 +1,7 @@
 mod box_drawing;
 mod cell_glyph_cache;
 mod cell_type;
+mod thai;
 
 use core::mem;
 use std::cmp::Ordering;
@@ -28,7 +29,7 @@ use warp_terminal::model::selection::SelectionPoint;
 use warpui::assets::asset_cache::{AssetCache, AssetSource, AssetState};
 use warpui::color::ColorU;
 use warpui::elements::{Border, CornerRadius, DEFAULT_UI_LINE_HEIGHT_RATIO, Fill, Radius};
-use warpui::fonts::{FamilyId, FontId, Properties, Style, Weight};
+use warpui::fonts::{FamilyId, FontId, Properties, Style, Weight, is_thai};
 use warpui::geometry::rect::RectF;
 use warpui::geometry::vector::{Vector2F, vec2f};
 use warpui::image_cache::{AnimatedImageBehavior, CacheOption, FitType, Image, ImageCache};
@@ -39,6 +40,7 @@ use warpui::{AppContext, Element, EntityId, PaintContext, Scene, SingletonEntity
 
 pub use self::cell_glyph_cache::CellGlyphCache;
 use self::cell_type::{CellType, IsFocused, Secret};
+use self::thai::{CellNeighbors, draw_cluster, render_thai_cell};
 use super::block_filter::{BLOCK_FILTER_DOTTED_LINE_DASH, BLOCK_FILTER_DOTTED_LINE_WIDTH};
 use super::blockgrid_renderer::GridRenderParams;
 use crate::settings::EnforceMinimumContrast;
@@ -340,6 +342,7 @@ pub fn render_grid<'a>(
                 cell_size,
                 padding_x,
                 grid_origin,
+                glyphs,
                 alpha,
                 highlighted_url,
                 link_tool_tip,
@@ -373,6 +376,7 @@ pub fn render_grid<'a>(
                 cell_size,
                 padding_x,
                 grid_origin,
+                glyphs,
                 alpha,
                 highlighted_url,
                 link_tool_tip,
@@ -685,6 +689,7 @@ fn render_grid_without_ligatures<'a>(
                         offset_row,
                         col,
                         &marked_text_cell,
+                        CellNeighbors::default(),
                         cell_type,
                         false,
                         FirstCellInSecret::default(),
@@ -820,6 +825,7 @@ fn render_grid_without_ligatures<'a>(
                 offset_row,
                 col,
                 cell,
+                cell_neighbors(&row[..], col),
                 cell_type,
                 first_cell_in_link,
                 first_cell_in_secret,
@@ -888,6 +894,13 @@ fn render_grid_without_ligatures<'a>(
     }
 }
 
+fn cell_neighbors(row: &[Cell], col: usize) -> CellNeighbors<'_> {
+    CellNeighbors {
+        previous: col.checked_sub(1).and_then(|previous| row.get(previous)),
+        next: row.get(col + 1),
+    }
+}
+
 #[inline]
 #[allow(clippy::too_many_arguments)]
 fn render_cell(
@@ -895,6 +908,7 @@ fn render_cell(
     offset_row: usize,
     col: usize,
     cell: &Cell,
+    neighbors: CellNeighbors,
     cell_type: CellType,
     first_cell_in_link: bool,
     first_cell_in_secret: FirstCellInSecret,
@@ -947,6 +961,7 @@ fn render_cell(
 
     render_cell_glyph(
         cell,
+        neighbors,
         &cell_type,
         first_cell_in_link,
         first_cell_in_secret,
@@ -993,6 +1008,7 @@ fn render_grid_with_ligatures<'a>(
     cell_size: Vector2F,
     padding_x: Pixels,
     grid_origin: Vector2F,
+    glyphs: &mut CellGlyphCache,
     alpha: u8,
     highlighted_url: Option<&Link>, // Url highlighted on mouse hover.
     link_tool_tip: Option<&Link>,   // Link that has an opened tool-tip.
@@ -1014,8 +1030,7 @@ fn render_grid_with_ligatures<'a>(
     let default_font_id = ctx
         .font_cache
         .select_font(font_family, default_font_properties);
-    let mut font_id_cache = HashMap::new();
-    font_id_cache.insert(FontStyle::Default, default_font_id);
+    let mut font_id_cache = FontIdCache::new(default_font_id);
 
     let mut minimal_contrast_cache = MinimalContrastCache::new();
 
@@ -1450,6 +1465,29 @@ fn render_grid_with_ligatures<'a>(
                     // to properly align the contents. We don't want the text layout engine to
                     // attempt the same thing, so we replace it with a placeholder
                     string_builder.append_placeholder(col);
+                } else if is_thai(cell.c) {
+                    let mut font_flags = cell.flags;
+                    if cell_type.is_filter_match() {
+                        font_flags.insert(Flags::BOLD);
+                    }
+                    let font_style: FontStyle = font_flags.into();
+                    let properties = font_style.to_properties();
+                    let font_id = *font_id_cache.font_ids[font_style as usize]
+                        .get_or_insert_with(|| ctx.font_cache.select_font(font_family, properties));
+                    render_thai_cell(
+                        cell,
+                        cell_neighbors(&row[..], col),
+                        font_id,
+                        font_family,
+                        font_size,
+                        properties,
+                        cell_size.x(),
+                        grid_origin + glyph_offset + baseline_position,
+                        cell_colors.foreground_color,
+                        glyphs,
+                        ctx,
+                    );
+                    string_builder.append_placeholder(col);
                 } else {
                     string_builder.append_content(cell.content_for_display(), col);
                 }
@@ -1701,6 +1739,7 @@ impl FontIdCache {
 #[allow(clippy::too_many_arguments)]
 fn render_cell_glyph(
     cell: &Cell,
+    neighbors: CellNeighbors,
     cell_type: &CellType,
     first_cell_in_link: bool,
     first_cell_in_secret: FirstCellInSecret,
@@ -1725,6 +1764,7 @@ fn render_cell_glyph(
     };
 
     let mut cell_content = cell.content_for_display();
+    let mut is_thai_cell = is_thai(cell.c);
 
     if let Some(secret_content) = handle_secret_redaction(
         cell,
@@ -1736,6 +1776,7 @@ fn render_cell_glyph(
         obfuscate_mode,
         ctx,
     ) {
+        is_thai_cell &= secret_content == cell_content;
         cell_content = secret_content;
     }
 
@@ -1753,28 +1794,52 @@ fn render_cell_glyph(
     let font_id = font_id_cache.font_ids[font_style as usize]
         .get_or_insert_with(|| ctx.font_cache.select_font(font_family, properties));
 
-    let glyph_and_font = match cell_content {
+    let origin = grid_origin + glyph_offset + baseline_position;
+
+    let mut cluster = None;
+    let mut glyph_and_font = None;
+    match cell_content {
         // Special-case whitespace, which doesn't need rendering.  We
         // explicitly check these two chars instead of using
         // `char::is_whitespace` for performance reasons.
-        CharOrStr::Char(' ' | '\t') => None,
-        CharOrStr::Char(char) => glyphs.glyph_for_char(char, *font_id, ctx.font_cache),
+        CharOrStr::Char(' ' | '\t') => {}
+        CharOrStr::Char(_) | CharOrStr::Str(_) if is_thai_cell => render_thai_cell(
+            cell,
+            neighbors,
+            *font_id,
+            font_family,
+            font_size,
+            properties,
+            cell_size.x(),
+            origin,
+            foreground_color,
+            glyphs,
+            ctx,
+        ),
+        CharOrStr::Char(char) => {
+            glyph_and_font = glyphs.glyph_for_char(char, *font_id, ctx.font_cache)
+        }
         // Certain zerowidth characters, such as emoji presentation selectors, can affect the underlying glyph and
         // change the rendering. Hence, we need to layout/render the text as a combined string, instead of simply
         // the single character. For example, in \0x2601\0xFE0F, the FE0F selector causes ☁️ to be changed from a
         // 1-width char to a 2-width char.
-        CharOrStr::Str(content_with_zerowidth) => glyphs.glyph_for_string(
-            content_with_zerowidth,
-            *font_id,
-            ctx.font_cache,
-            font_family,
-            font_size,
-            properties,
-            ctx,
-        ),
+        CharOrStr::Str(content_with_zerowidth) => {
+            let clusters = glyphs.clusters_for_string(
+                content_with_zerowidth,
+                *font_id,
+                font_family,
+                font_size,
+                properties,
+                ctx,
+            );
+            if clusters.len() == 1 {
+                cluster = Some(clusters);
+            } else if let Some(first_char) = content_with_zerowidth.chars().next() {
+                // The font has no combined glyph for the sequence, and its parts don't fit in the cell.
+                glyph_and_font = glyphs.glyph_for_char(first_char, *font_id, ctx.font_cache);
+            }
+        }
     };
-
-    let origin = grid_origin + glyph_offset + baseline_position;
 
     // Handle special unicode characters that will look better with native
     // rendering instead of using glyphs from the font.
@@ -1794,6 +1859,9 @@ fn render_cell_glyph(
                 // glyph from the font.
                 ctx.scene
                     .draw_glyph(origin, glyph_id, font_id, font_size, foreground_color);
+            }
+            for cluster in cluster.iter().flat_map(|clusters| clusters.iter()) {
+                draw_cluster(cluster, origin, font_size, foreground_color, ctx);
             }
         }
     }

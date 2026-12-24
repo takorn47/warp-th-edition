@@ -42,6 +42,7 @@ use self::text_layout::{RunBuilder, TextStylesMap};
 use crate::fonts::canvas::RasterFormat;
 use crate::fonts::{
     FamilyId, FontId, GlyphId, Metrics, Properties, RasterizedGlyph, SubpixelAlignment,
+    THAI_FALLBACK_FONT_FAMILY, is_thai,
 };
 use crate::platform::{self, LineStyle};
 use crate::rendering::GlyphConfig;
@@ -1104,6 +1105,13 @@ impl TextLayoutSystem {
                 .get_by_left(&selected_font)
                 .expect("Selected font must exist in font_id_map");
 
+            // Selected before locking the font store, since font selection locks it as well.
+            let mut thai_ranges = thai_ranges(text, start_byte_index..end_byte_index).peekable();
+            let thai_fallback = thai_ranges
+                .peek()
+                .is_some()
+                .then(|| self.thai_fallback_font(selected_font, style_and_font.properties));
+
             let font_store = self.font_store.read();
             let face = match font_store.db().face(id) {
                 None => continue,
@@ -1115,23 +1123,65 @@ impl TextLayoutSystem {
             };
 
             let style_index = text_styles_map.insert(style_and_font.style);
+            let attrs = Attrs {
+                color_opt: None,
+                family: cosmic_text::Family::Name(family),
+                stretch: Default::default(),
+                style: face.style,
+                weight: face.weight,
+                metadata: style_index,
+                cache_key_flags: cosmic_text::CacheKeyFlags::empty(),
+                metrics_opt: None,
+            };
 
-            attrs_list.add_span(
-                start_byte_index..end_byte_index,
-                Attrs {
-                    color_opt: None,
-                    family: cosmic_text::Family::Name(family),
-                    stretch: Default::default(),
-                    style: face.style,
-                    weight: face.weight,
-                    metadata: style_index,
-                    cache_key_flags: cosmic_text::CacheKeyFlags::empty(),
-                    metrics_opt: None,
-                },
-            );
+            attrs_list.add_span(start_byte_index..end_byte_index, attrs);
+
+            // `cosmic_text` falls back to any loaded font that maps the character, including the
+            // bundled password font, so the fallback has to be selected explicitly.
+            if let Some(fallback_id) = thai_fallback.flatten()
+                && let Some(face) = font_store.db().face(fallback_id)
+                && let Some((family, _)) = face.families.first()
+            {
+                for range in thai_ranges {
+                    attrs_list.add_span(
+                        range,
+                        Attrs {
+                            family: cosmic_text::Family::Name(family),
+                            style: face.style,
+                            weight: face.weight,
+                            ..attrs
+                        },
+                    );
+                }
+            }
         }
         attrs_list
     }
+
+    /// Returns the font to use for Thai text if `font_id` has no Thai glyphs.
+    fn thai_fallback_font(&self, font_id: FontId, properties: Properties) -> Option<fontdb::ID> {
+        if self.glyph_for_char(font_id, 'ก').is_some() {
+            return None;
+        }
+        let family_id = self.family_id_for_name(THAI_FALLBACK_FONT_FAMILY)?;
+        let fallback = self.select_font(family_id, properties);
+        self.font_id_map.read().get_by_left(&fallback).copied()
+    }
+}
+
+/// Returns the byte ranges of the runs of Thai characters within `range`.
+fn thai_ranges(text: &str, range: Range<usize>) -> impl Iterator<Item = Range<usize>> {
+    let mut offset = range.start;
+    let mut remaining = text.get(range).unwrap_or_default();
+    std::iter::from_fn(move || {
+        let start = remaining.find(is_thai)?;
+        let thai = &remaining[start..];
+        let len = thai.find(|c| !is_thai(c)).unwrap_or(thai.len());
+        let found = offset + start..offset + start + len;
+        remaining = &thai[len..];
+        offset = found.end;
+        Some(found)
+    })
 }
 
 #[cfg_attr(target_family = "wasm", expect(dead_code))]

@@ -1432,7 +1432,9 @@ impl Buffer {
                 .resolve_anchor(selection.head())
                 .expect("anchor should exist");
 
-            let offset = self.clamp(head_offset.saturating_sub(&CharOffset::from(character_count)));
+            let offset = self.clamp((0..character_count).fold(head_offset, |offset, _| {
+                self.previous_grapheme_offset(offset)
+            }));
             selection_model.update(ctx, |selection_model, _| {
                 selection_model.set_clamped_selection_head(selection, offset);
             });
@@ -1456,7 +1458,10 @@ impl Buffer {
                 .resolve_anchor(selection.head())
                 .expect("anchor should exist");
 
-            let offset = self.clamp(head_offset + CharOffset::from(character_count));
+            let offset = self.clamp(
+                (0..character_count)
+                    .fold(head_offset, |offset, _| self.next_grapheme_offset(offset)),
+            );
             selection_model.update(ctx, |selection_model, _| {
                 selection_model.set_clamped_selection_head(selection, offset);
             });
@@ -1502,8 +1507,7 @@ impl Buffer {
                         selection.set_bias(TextStyleBias::InStyle)
                     }
                     _ => {
-                        let new_offset =
-                            self.clamp(head_offset.saturating_sub(&CharOffset::from(1)));
+                        let new_offset = self.clamp(self.previous_grapheme_offset(head_offset));
                         selection_model.update(ctx, |selection_model, _| {
                             selection_model.set_clamped_selection_head(selection, new_offset);
                             selection_model.set_clamped_selection_tail(selection, new_offset);
@@ -1578,7 +1582,7 @@ impl Buffer {
                         selection.set_bias(TextStyleBias::OutOfStyle)
                     }
                     _ => {
-                        let new_offset = self.clamp(head_offset + CharOffset::from(1));
+                        let new_offset = self.clamp(self.next_grapheme_offset(head_offset));
                         selection_model.update(ctx, |selection_model, _| {
                             selection_model.set_clamped_selection_head(selection, new_offset);
                             selection_model.set_clamped_selection_tail(selection, new_offset);
@@ -1700,7 +1704,6 @@ impl Buffer {
 
         log::debug!("Before selection action {action:?}",);
         match action {
-            // TODO: This need to be updated to account for emojis and multi-character grapheme clusters.
             BufferSelectAction::ExtendLeft => {
                 self.extend_selection_left(1, selection_model.clone(), ctx)
             }

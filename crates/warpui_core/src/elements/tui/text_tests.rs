@@ -140,6 +140,22 @@ fn wide_glyphs_occupy_two_columns_and_are_never_split() {
 }
 
 #[test]
+fn thai_marks_take_no_columns_and_are_never_split() {
+    assert_eq!(
+        render_to_lines(TuiText::new("พี่ปั๊ม|"), TuiSize::new(4, 1)),
+        vec!["พี่ปั๊ม|"],
+    );
+    assert_eq!(
+        render_to_lines(TuiText::new("น้ำ|"), TuiSize::new(3, 1)),
+        vec!["น้ำ|"],
+    );
+    assert_eq!(
+        render_to_lines(TuiText::new("ญี่ปุ่น"), TuiSize::new(2, 2)),
+        vec!["ญี่ปุ่", "น "],
+    );
+}
+
+#[test]
 fn applies_its_style_to_painted_cells() {
     let style = Style::default().fg(Color::Red).add_modifier(Modifier::BOLD);
     let text = TuiText::new("a").with_style(style);
